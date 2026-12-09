@@ -97,4 +97,4 @@ The MATLAB step and step 05 were checked on synthetic data against the original 
 
 ## License
 
-MIT
+Copyright (c) 2026 Soyeon Chun. All rights reserved.
