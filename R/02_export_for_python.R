@@ -1,44 +1,33 @@
-# Step 02: export each subsample for the Python MAGIC step
-#
-# Writes, per subsample, the pieces needed to rebuild an AnnData object:
-# normalized expression (Matrix Market), metadata (incl. UMAP and pseudotime),
-# PCA embedding and gene names.
-#
-# Input : $PCM_WORK_DIR/pseudotime/subsample_<i>_pseudotime.rds
-# Output: $PCM_WORK_DIR/runs/<i>/{expression.mtx, metadata.csv, pca.csv, genes.txt}
+# 02. seurat object -> files for anndata (python MAGIC step)
+# work/runs/<i>/ : VSMC_processed_counts_matrix.mtx, VSMC_metadata.csv, VSMC_pca.csv, VSMC_gene_names.csv
 
-suppressPackageStartupMessages({
-  library(Seurat)
-  library(Matrix)
-})
+library(Seurat)
+library(Matrix)
 
-work_dir <- Sys.getenv("PCM_WORK_DIR", "work")
-n_iter   <- as.integer(Sys.getenv("PCM_N_ITER", "2000"))
-assay    <- Sys.getenv("PCM_ASSAY", "integrated")
+# settings
+work_dir <- "work"
+n_iter <- 2000
+assay <- "integrated"
 
-in_dir  <- file.path(work_dir, "pseudotime")
-run_dir <- file.path(work_dir, "runs")
+process_rds <- function(file_index) {
+  vsmc <- readRDS(file.path(work_dir, "pseudotime", paste0("subsample_", file_index, "_added.rds")))
+  output_dir <- file.path(work_dir, "runs", file_index)
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 
-export_run <- function(i) {
-  obj <- readRDS(file.path(in_dir, sprintf("subsample_%d_pseudotime.rds", i)))
-  out <- file.path(run_dir, i)
-  dir.create(out, recursive = TRUE, showWarnings = FALSE)
+  vsmc$barcode <- colnames(vsmc)
+  vsmc$UMAP_1 <- Embeddings(vsmc, reduction = "umap")[, 1]
+  vsmc$UMAP_2 <- Embeddings(vsmc, reduction = "umap")[, 2]
+  write.csv(vsmc@meta.data, file = file.path(output_dir, "VSMC_metadata.csv"), quote = FALSE, row.names = FALSE)
 
-  umap <- Embeddings(obj, reduction = "umap")
-  obj$barcode <- colnames(obj)
-  obj$UMAP_1 <- umap[, 1]
-  obj$UMAP_2 <- umap[, 2]
-  write.csv(obj@meta.data, file.path(out, "metadata.csv"), quote = FALSE, row.names = FALSE)
+  counts <- GetAssayData(vsmc, assay = assay, slot = "data")
+  writeMM(counts, file = file.path(output_dir, "VSMC_processed_counts_matrix.mtx"))
+  write.table(data.frame(gene = rownames(counts)), file = file.path(output_dir, "VSMC_gene_names.csv"),
+              quote = FALSE, row.names = FALSE, col.names = FALSE)
 
-  expr <- GetAssayData(obj, assay = assay, slot = "data")
-  writeMM(expr, file.path(out, "expression.mtx"))
-  writeLines(rownames(expr), file.path(out, "genes.txt"))
-
-  write.csv(Embeddings(obj, reduction = "pca"), file.path(out, "pca.csv"),
-            quote = FALSE, row.names = FALSE)
+  write.csv(Embeddings(vsmc, reduction = "pca"), file = file.path(output_dir, "VSMC_pca.csv"), quote = FALSE, row.names = FALSE)
+  cat("Finished processing", file_index, "\n")
 }
 
-for (i in seq_len(n_iter)) {
-  export_run(i)
-  if (i %% 100 == 0) message(sprintf("exported %d / %d", i, n_iter))
+for (i in 1:n_iter) {
+  process_rds(i)
 }

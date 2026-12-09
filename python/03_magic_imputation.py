@@ -1,17 +1,9 @@
-"""Step 03: MAGIC imputation for every subsample.
-
-Rebuilds an AnnData object from the files written in step 02, computes
-diffusion maps and MAGIC-imputed expression with Palantir, and saves the
-imputed matrix (genes x cells) with cells sorted by pseudotime.
-
-Input : <work_dir>/runs/<i>/{expression.mtx, metadata.csv, pca.csv, genes.txt}
-Output: <work_dir>/runs/<i>/magic_imputed_sorted.csv
-
-Usage : python 03_magic_imputation.py --work-dir work --n-iter 2000
-"""
+# 03. MAGIC imputation for each subsample (palantir)
+# output: work/runs/<i>/magic_imputed_sorted.csv (genes x cells, cells in pseudotime order)
+#   python python/03_magic_imputation.py --work-dir work --n-iter 2000
 
 import argparse
-from pathlib import Path
+import os
 
 import anndata as ad
 import numpy as np
@@ -20,41 +12,38 @@ import pandas as pd
 from scipy import io
 
 
-def load_run(run_dir: Path) -> ad.AnnData:
-    X = io.mmread(run_dir / "expression.mtx").transpose().tocsr()
+def process_rds(base_dir):
+    # load data
+    X = io.mmread(os.path.join(base_dir, "VSMC_processed_counts_matrix.mtx")).transpose().tocsr()
     adata = ad.AnnData(X=X)
 
-    meta = pd.read_csv(run_dir / "metadata.csv")
-    adata.obs = meta
-    adata.obs_names = meta["barcode"].astype(str)
-    adata.var_names = (run_dir / "genes.txt").read_text().splitlines()
+    cell_meta = pd.read_csv(os.path.join(base_dir, "VSMC_metadata.csv"))
+    adata.obs = cell_meta
+    adata.obs_names = adata.obs["barcode"].astype(str)
 
-    adata.obsm["X_pca"] = pd.read_csv(run_dir / "pca.csv").to_numpy()
+    with open(os.path.join(base_dir, "VSMC_gene_names.csv")) as f:
+        adata.var_names = f.read().splitlines()
+
+    adata.obsm["X_pca"] = pd.read_csv(os.path.join(base_dir, "VSMC_pca.csv")).to_numpy()
     adata.obsm["X_umap"] = adata.obs[["UMAP_1", "UMAP_2"]].to_numpy()
-    return adata
 
-
-def impute_run(run_dir: Path) -> None:
-    adata = load_run(run_dir)
+    # pseudotime order
     cell_order = adata.obs["pseudotime"].sort_values().index.to_numpy()
 
+    # diffusion map + MAGIC
     palantir.utils.run_diffusion_maps(adata, n_components=10)
-    imputed = palantir.utils.run_magic_imputation(adata)
+    imputed_X = palantir.utils.run_magic_imputation(adata)
 
-    df = pd.DataFrame(np.asarray(imputed).T, index=adata.var_names, columns=adata.obs_names)
-    df.loc[:, cell_order].to_csv(run_dir / "magic_imputed_sorted.csv")
+    df = pd.DataFrame(np.asarray(imputed_X).T, index=adata.var_names, columns=adata.obs_names)
+    df.loc[:, cell_order].to_csv(os.path.join(base_dir, "magic_imputed_sorted.csv"))
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--work-dir", type=Path, default=Path("work"))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--work-dir", default="work")
     parser.add_argument("--n-iter", type=int, default=2000)
     args = parser.parse_args()
 
     for i in range(1, args.n_iter + 1):
-        impute_run(args.work_dir / "runs" / str(i))
-        print(f"MAGIC {i} / {args.n_iter}", flush=True)
-
-
-if __name__ == "__main__":
-    main()
+        process_rds(os.path.join(args.work_dir, "runs", str(i)))
+        print(f"Finished processing {i}")
